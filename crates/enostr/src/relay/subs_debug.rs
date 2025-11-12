@@ -230,6 +230,7 @@ fn calculate_error_size(error: &Error) -> usize {
         | Error::InvalidByteSize
         | Error::InvalidSignature
         | Error::InvalidRelayUrl
+        | Error::RelayNotFound
         | Error::Io(_)
         | Error::InvalidPublicKey => mem::size_of_val(error), // No heap usage
 

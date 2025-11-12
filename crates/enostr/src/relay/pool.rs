@@ -220,7 +220,7 @@ impl RelayPool {
     }
 
     /// Subscribe to a specific relay by URL
-    pub fn subscribe_to(&mut self, relay_url: &str, subid: String, filter: Vec<Filter>) {
+    pub fn subscribe_to(&mut self, relay_url: &str, subid: String, filter: Vec<Filter>) -> Result<()> {
         for relay in &mut self.relays {
             if relay.url() == relay_url {
                 if let Some(debug) = &mut self.debug {
@@ -230,16 +230,15 @@ impl RelayPool {
                     );
                 }
 
-                if let Err(err) = relay.send(&ClientMessage::req(subid, filter)) {
-                    error!("error subscribing to {}: {err}", relay.url());
-                }
-                return;
+                relay.send(&ClientMessage::req(subid, filter))?;
+                return Ok(());
             }
         }
         error!("relay {} not found in pool", relay_url);
+        Err(Error::RelayNotFound)
     }
 
-    /// Keep relay connectiongs alive by pinging relays that haven't been
+    /// Keep relay connections alive by pinging relays that haven't been
     /// pinged in awhile. Adjust ping rate with [`ping_rate`].
     pub fn keepalive_ping(&mut self, wakeup: impl Fn() + Send + Sync + Clone + 'static) {
         for relay in &mut self.relays {
@@ -360,7 +359,7 @@ impl RelayPool {
     }
 
     // standardize the format (ie, trailing slashes)
-    fn canonicalize_url(url: String) -> String {
+    pub fn canonicalize_url(url: String) -> String {
         match Url::parse(&url) {
             Ok(parsed_url) => parsed_url.to_string(),
             Err(_) => url, // If parsing fails, return the original URL.

@@ -399,33 +399,41 @@ impl TimelineSub {
         match &mut self.state {
             SubState::NoSub { dependers } => {
                 let subid = subscriptions::new_sub_id();
-                if let Some(relay) = relay_url {
-                    pool.subscribe_to(relay, subid.clone(), filter.remote().to_vec());
+                let subscribe_result = if let Some(relay) = relay_url {
+                    pool.subscribe_to(relay, subid.clone(), filter.remote().to_vec())
                 } else {
                     pool.subscribe(subid.clone(), filter.remote().to_vec());
-                }
-                subs.subs.insert(subid.clone(), SubKind::Timeline(timeline_kind.clone()));
-                self.filter = Some(filter.to_owned());
-                self.state = SubState::RemoteOnly {
-                    remote: subid,
-                    dependers: *dependers,
+                    Ok(())
                 };
+
+                if subscribe_result.is_ok() {
+                    subs.subs.insert(subid.clone(), SubKind::Timeline(timeline_kind.clone()));
+                    self.filter = Some(filter.to_owned());
+                    self.state = SubState::RemoteOnly {
+                        remote: subid,
+                        dependers: *dependers,
+                    };
+                }
             }
             SubState::LocalOnly { local, dependers } => {
                 let subid = subscriptions::new_sub_id();
-                if let Some(relay) = relay_url {
-                    pool.subscribe_to(relay, subid.clone(), filter.remote().to_vec());
+                let subscribe_result = if let Some(relay) = relay_url {
+                    pool.subscribe_to(relay, subid.clone(), filter.remote().to_vec())
                 } else {
                     pool.subscribe(subid.clone(), filter.remote().to_vec());
-                }
-                subs.subs.insert(subid.clone(), SubKind::Timeline(timeline_kind.clone()));
-                self.filter = Some(filter.to_owned());
-                self.state = SubState::Unified {
-                    unified: UnifiedSubscription {
-                        local: *local,
-                        remote: subid,
-                    },
-                    dependers: *dependers,
+                    Ok(())
+                };
+
+                if subscribe_result.is_ok() {
+                    subs.subs.insert(subid.clone(), SubKind::Timeline(timeline_kind.clone()));
+                    self.filter = Some(filter.to_owned());
+                    self.state = SubState::Unified {
+                        unified: UnifiedSubscription {
+                            local: *local,
+                            remote: subid,
+                        },
+                        dependers: *dependers,
+                    }
                 }
             }
             SubState::RemoteOnly {

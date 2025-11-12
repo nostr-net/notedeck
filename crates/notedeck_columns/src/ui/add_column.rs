@@ -896,7 +896,7 @@ pub fn relay_ui(
     ui: &mut Ui,
     i18n: &mut Localization,
     id_string_map: &mut HashMap<Id, String>,
-    pool: &RelayPool,
+    _pool: &RelayPool,
 ) -> Option<AddColumnResponse> {
     padding(16.0, ui, |ui| {
         let relay_id = ui.id().with("relay_url");
@@ -952,30 +952,37 @@ pub fn relay_ui(
         }
 
         // Clone values before validation to avoid borrow issues
-        let relay_value = id_string_map.get(&relay_id).map(|s| s.clone()).unwrap_or_default();
+        let relay_value = id_string_map.get(&relay_id).map(|s| s.trim().to_string()).unwrap_or_default();
         let hashtag_value = id_string_map.get(&hashtag_id).map(|s| s.clone()).unwrap_or_default();
 
         if handle_user_input && !relay_value.is_empty() {
-            // Validate relay URL
-            if !pool.is_valid_url(&relay_value) {
-                // Show error message - for now just don't process
-                return None;
-            }
+            // Validate and canonicalize relay URL
+            let canonicalized_url = match url::Url::parse(&relay_value) {
+                Ok(parsed_url) => parsed_url.to_string(),
+                Err(_) => {
+                    // Show error message
+                    ui.colored_label(
+                        egui::Color32::from_rgb(255, 100, 100),
+                        tr!(i18n, "Invalid relay URL. Please enter a valid WebSocket URL (wss://...)", "Error message for invalid relay URL")
+                    );
+                    return None;
+                }
+            };
 
             let hashtags = if hashtag_value.is_empty() {
                 None
             } else {
-                Some(
-                    hashtag_value
-                        .split_whitespace()
-                        .filter(|s| !s.is_empty())
-                        .map(|s| sanitize_hashtag(s).to_lowercase().to_string())
-                        .collect::<Vec<_>>(),
-                )
+                let tags: Vec<_> = hashtag_value
+                    .split_whitespace()
+                    .filter(|s| !s.is_empty())
+                    .map(|s| sanitize_hashtag(s).to_lowercase().to_string())
+                    .filter(|s| !s.is_empty())
+                    .collect();
+                if tags.is_empty() { None } else { Some(tags) }
             };
 
             let resp = AddColumnResponse::Timeline(TimelineKind::Relay(
-                relay_value,
+                canonicalized_url,
                 hashtags,
             ));
             id_string_map.remove(&relay_id);
