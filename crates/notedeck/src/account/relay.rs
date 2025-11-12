@@ -1,4 +1,5 @@
 use std::collections::BTreeSet;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::{AccountData, RelaySpec};
 use enostr::{Keypair, Pubkey, RelayPool};
@@ -11,6 +12,7 @@ pub(crate) struct AccountRelayData {
     pub filter: Filter,
     pub local: BTreeSet<RelaySpec>, // used locally but not advertised
     pub advertised: BTreeSet<RelaySpec>, // advertised via NIP-65
+    pub last_updated: u64, // timestamp of the last NIP-65 event we processed or published
 }
 
 impl AccountRelayData {
@@ -26,6 +28,7 @@ impl AccountRelayData {
             filter,
             local: BTreeSet::new(),
             advertised: BTreeSet::new(),
+            last_updated: 0,
         }
     }
 
@@ -35,16 +38,22 @@ impl AccountRelayData {
             .filter
             .limit()
             .unwrap_or(crate::filter::default_limit()) as i32;
-        let nks = ndb
+        let results = ndb
             .query(txn, std::slice::from_ref(&self.filter), lim)
-            .expect("query user relays results")
-            .iter()
-            .map(|qr| qr.note_key)
-            .collect::<Vec<NoteKey>>();
+            .expect("query user relays results");
+        let nks: Vec<NoteKey> = results.iter().map(|qr| qr.note_key).collect();
+
         let relays = Self::harvest_nip65_relays(ndb, txn, &nks);
         debug!("initial relays {:?}", relays);
 
-        self.advertised = relays.into_iter().collect()
+        self.advertised = relays.into_iter().collect();
+
+        // Update the timestamp from the most recent note
+        if let Some(result) = results.first() {
+            if let Ok(note) = ndb.get_note_by_key(txn, result.note_key) {
+                self.last_updated = note.created_at();
+            }
+        }
     }
 
     // standardize the format (ie, trailing slashes) to avoid dups
@@ -117,9 +126,29 @@ impl AccountRelayData {
             return false;
         }
 
+        // Get the note to check its timestamp
+        let note = match ndb.get_note_by_key(txn, nks[0]) {
+            Ok(note) => note,
+            Err(e) => {
+                error!("Could not find note at key {:?}: {e}", nks[0]);
+                return false;
+            }
+        };
+
+        // Only update if the incoming event is newer than what we have
+        if self.last_updated > note.created_at() {
+            debug!(
+                "Ignoring old relay list event (current: {}, incoming: {})",
+                self.last_updated,
+                note.created_at()
+            );
+            return false;
+        }
+
         let relays = AccountRelayData::harvest_nip65_relays(ndb, txn, &nks);
         debug!("updated relays {:?}", relays);
         self.advertised = relays.into_iter().collect();
+        self.last_updated = note.created_at();
 
         true
     }
@@ -190,20 +219,15 @@ pub(super) fn update_relay_configuration(
         .map(|url| RelaySpec::new(url.clone(), false, false))
         .collect();
     let add: BTreeSet<RelaySpec> = desired_relays.difference(&pool_specs).cloned().collect();
-    let mut sub: BTreeSet<RelaySpec> = pool_specs.difference(&desired_relays).cloned().collect();
     if !add.is_empty() {
         debug!("configuring added relays: {:?}", add);
         let _ = pool.add_urls(add.iter().map(|r| r.url.clone()).collect(), wakeup);
     }
-    if !sub.is_empty() {
-        // certain relays are persistent like the multicast relay,
-        // although we should probably have a way to explicitly
-        // disable it
-        sub.remove(&RelaySpec::new("multicast", false, false));
 
-        debug!("removing unwanted relays: {:?}", sub);
-        pool.remove_urls(&sub.iter().map(|r| r.url.clone()).collect());
-    }
+    // Note: We don't remove relays that aren't in the desired list because:
+    // 1. Relay-specific timeline columns need to maintain connections to their relays
+    // 2. Other parts of the app may have added relays for specific purposes
+    // 3. Extra relay connections don't hurt, they just won't be used for account queries
 
     debug!("current relays: {:?}", pool.urls());
 }
@@ -251,6 +275,12 @@ pub(super) fn modify_advertised_relays(
             advertised.remove(&RelaySpec::new(relay_url, false, false));
         }
     }
+
+    // Update the timestamp to prevent old events from overwriting our local changes
+    account_data.relay.last_updated = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .expect("Time went backwards")
+        .as_secs();
 
     // If we have the secret key publish the NIP-65 relay list
     if let Some(secretkey) = &kp.secret_key {
