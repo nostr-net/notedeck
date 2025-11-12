@@ -531,28 +531,7 @@ impl TimelineKind {
             }
 
             TimelineKind::Relay(_relay_url, hashtags) => {
-                let filters = if let Some(hashtags) = hashtags {
-                    // Filter by hashtags if provided
-                    hashtags
-                        .iter()
-                        .filter(|tag| !tag.is_empty())
-                        .map(|tag| {
-                            Filter::new()
-                                .kinds([1])
-                                .limit(filter::default_limit())
-                                .tags([tag.to_lowercase().as_str()], 't')
-                                .build()
-                        })
-                        .collect::<Vec<_>>()
-                } else {
-                    // Otherwise show all notes from the relay
-                    vec![Filter::new()
-                        .kinds([1])
-                        .limit(filter::default_limit())
-                        .build()]
-                };
-
-                FilterState::ready(filters)
+                FilterState::ready(relay_filters(hashtags))
             }
 
             TimelineKind::Algo(algo_timeline) => match algo_timeline {
@@ -647,28 +626,9 @@ impl TimelineKind {
             TimelineKind::Hashtag(hashtag) => Some(Timeline::hashtag(hashtag)),
 
             TimelineKind::Relay(relay_url, hashtags) => {
-                let filters = if let Some(ref hashtags) = hashtags {
-                    hashtags
-                        .iter()
-                        .filter(|tag| !tag.is_empty())
-                        .map(|tag| {
-                            Filter::new()
-                                .kinds([1])
-                                .limit(filter::default_limit())
-                                .tags([tag.as_str()], 't')
-                                .build()
-                        })
-                        .collect::<Vec<_>>()
-                } else {
-                    vec![Filter::new()
-                        .kinds([1])
-                        .limit(filter::default_limit())
-                        .build()]
-                };
-
                 Some(Timeline::new(
-                    TimelineKind::Relay(relay_url, hashtags),
-                    FilterState::ready(filters),
+                    TimelineKind::Relay(relay_url, hashtags.clone()),
+                    FilterState::ready(relay_filters(&hashtags)),
                     TimelineTab::only_notes_and_replies(),
                 ))
             }
@@ -864,4 +824,28 @@ fn search_filter(s: &SearchQuery) -> Vec<Filter> {
 
 fn universe_filter() -> Vec<Filter> {
     vec![Filter::new().kinds([1]).limit(default_limit()).build()]
+}
+
+/// Helper function to build filters for relay timelines with optional hashtag filtering
+fn relay_filters(hashtags: &Option<Vec<String>>) -> Vec<Filter> {
+    if let Some(hashtags) = hashtags {
+        // Filter by hashtags if provided
+        hashtags
+            .iter()
+            .filter(|tag| !tag.is_empty())
+            .map(|tag| {
+                Filter::new()
+                    .kinds([1])
+                    .limit(filter::default_limit())
+                    .tags([tag.as_str()], 't')
+                    .build()
+            })
+            .collect::<Vec<_>>()
+    } else {
+        // Otherwise show all notes from the relay
+        vec![Filter::new()
+            .kinds([1])
+            .limit(filter::default_limit())
+            .build()]
+    }
 }
